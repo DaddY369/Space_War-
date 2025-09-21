@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<title> Space War </title>
+<style>
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: linear-gradient(180deg, #0a0a2e 0%, #16213e 50%, #0f3460 100%);
+    font-family: Arial, sans-serif;
+    color: white;
+  }
+  canvas {
+    display: block;
+    background: linear-gradient(180deg, #0a0a2e 0%, #16213e 50%, #0f3460 100%);
+    border: 2px solid #444;
+  }
+  #hud {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    color: white;
+    font-size: 20px;
+    z-index: 10;
+    background: rgba(0,0,0,0.7);
+    padding: 10px;
+    border-radius: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  #muteBtn {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 12;
+    background: rgba(0,0,0,0.7);
+    border: none;
+    color: white;
+    font-size: 23px;
+    padding: 7px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.2s, transform 0.15s;
+  }
+  #muteBtn:hover {
+    background: #764ba2;
+    transform: scale(1.09);
+  }
+  .screen {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: rgba(0,0,0,0.9);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    color: white;
+    font-size: 30px;
+    z-index: 100;
+  }
+  .screen button {
+    margin-top: 20px;
+    padding: 15px 30px;
+    font-size: 24px;
+    cursor: pointer;
+    background: linear-gradient(45deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    transition: transform 0.2s;
+  }
+  .screen button:hover {
+    transform: scale(1.05);
+  }
+  #instructions {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    font-size: 16px;
+    color: #ccc;
+  }
+  .health-bar {
+    width: 100px;
+    height: 10px;
+    background: #333;
+    border-radius: 5px;
+    overflow: hidden;
+    margin-top: 5px;
+  }
+  .health-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #ff0000 0%, #ffff00 50%, #00ff00 100%);
+    transition: width 0.3s;
+  }
+</style>
+</head>
+<body>
+
+<button id="muteBtn" title="Mute/Unmute Sound">🔊</button>
+
+<div id="hud">
+  <div>Score: <span id="score">0</span></div>
+  <div>Ammo: <span id="ammo">30</span></div>
+  <div>Level: <span id="level">1</span></div>
+  <div>Health: 
+    <div class="health-bar">
+      <div class="health-fill" id="healthFill" style="width: 100%"></div>
+    </div>
+  </div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="startScreen" class="screen">
+  <div>🚀 Space War 🚀</div>
+  <div style="font-size: 18px; margin: 20px 0; max-width: 400px; text-align: center;">
+    Protect the Earth from invaders! Use arrows to move and Space key to shoot
+  </div>
+  <button onclick="startGame()">Start Game</button>
+</div>
+
+<div id="levelScreen" class="screen" style="display:none;">
+  <div id="levelMessage"></div>
+  <div style="font-size: 18px; margin: 20px 0;">
+    Enemies are faster and more!
+  </div>
+  <button onclick="resumeGame()">Continue</button>
+</div>
+
+<div id="gameOverScreen" class="screen" style="display:none;">
+  <div>💀 Game Over! 💀</div>
+  <div>Your final score: <span id="finalScore">0</span></div>
+  <button onclick="restartGame()">Restart</button>
+</div>
+
+<div id="instructions">
+  Use arrows ← → to move | Space key to shoot | Touch for mobile
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// ========== Added: Mute Sound Feature ==========
+const muteBtn = document.getElementById("muteBtn");
+let muted = false;
+
+// Images
+const playerImg = new Image(); 
+playerImg.src = "player.png";
+const enemyImg = new Image(); 
+enemyImg.src = "enemy.png";
+const bulletImg = new Image(); 
+bulletImg.src = "bullet.png";
+const backgroundImg = new Image(); 
+backgroundImg.src = "background.png";
+
+// Sounds
+const shootSound = new Audio("shoot.mp3"); 
+shootSound.volume = 0.7;
+const loseSound = new Audio("lose.mp3"); 
+loseSound.volume = 0.7;
+
+// Toggle mute/unmute
+function setMute(val) {
+  muted = val;
+  shootSound.muted = muted;
+  loseSound.muted = muted;
+  muteBtn.innerHTML = muted ? "🔇" : "🔊";
+  muteBtn.title = muted ? "Unmute Sound" : "Mute Sound";
+}
+
+muteBtn.addEventListener("click", () => {
+  setMute(!muted);
+});
+// ========== End Mute Sound Feature ============
+
+// Auto resize canvas
+function resizeCanvas(){
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  if(player) player.y = canvas.height - player.height - 80;
+}
+window.addEventListener("resize", resizeCanvas);
+
+// Main variables
+let player = { x:0, y:0, width:60, height:40, speed:8, health:100, maxHealth:100 };
+let bullets = [], ammo=30, maxAmmo=30, score=0, level=1;
+let enemies = [], enemySpawnRate=1500, lastEnemySpawn=0;
+let keys={}, firingInterval=null, touchX=null;
+let gameRunning=false, levelPaused=false, reloading=false;
+let lastTime=0, particles=[];
+let imagesLoaded = 0;
+const totalImages = 4;
+
+// HUD update
+function updateHUD() {
+  document.getElementById("score").innerText = score;
+  document.getElementById("ammo").innerText = ammo;
+  document.getElementById("level").innerText = level;
+  const healthPercent = (player.health / player.maxHealth) * 100;
+  document.getElementById("healthFill").style.width = healthPercent + "%";
+}
+
+// Start
+function startGame(){
+  document.getElementById("startScreen").style.display="none";
+  document.getElementById("instructions").style.display="none";
+  resetGame();
+  resizeCanvas();
+  gameRunning=true;
+  lastTime = performance.now();
+  gameLoop();
+}
+
+// Restart
+function restartGame(){
+  document.getElementById("gameOverScreen").style.display="none";
+  resetGame();
+  resizeCanvas();
+  gameRunning=true;
+  lastTime = performance.now();
+}
+
+// Level screen
+function showLevelScreen(){
+  gameRunning=false;
+  levelPaused=true;
+  document.getElementById("levelMessage").innerText = "🎉 Congratulations! You reached level " + level + " 🎉";
+  document.getElementById("levelScreen").style.display="flex";
+}
+function resumeGame(){
+  document.getElementById("levelScreen").style.display="none";
+  levelPaused=false;
+  gameRunning=true;
+  lastTime = performance.now();
+}
+
+// Reset game
+function resetGame(){
+  player = { 
+    x:canvas.width/2-30, 
+    y:canvas.height-120, 
+    width:60, 
+    height:40, 
+    speed:8,
+    health:100,
+    maxHealth:100
+  };
+  bullets=[]; ammo=30; maxAmmo=30; score=0; level=1;
+  enemies=[]; enemySpawnRate=1500; lastEnemySpawn=0;
+  reloading=false; particles=[];
+  updateHUD();
+}
+
+// Shoot
+function shoot(){
+  if(ammo<=0){
+    if(!reloading){
+      reloading=true;
+      setTimeout(()=>{ 
+        ammo=maxAmmo; 
+        reloading=false; 
+        updateHUD(); 
+      }, 1500);
+    }
+    return;
+  }
+  bullets.push({ 
+    x:player.x+player.width/2-3, 
+    y:player.y-5, 
+    width:20, 
+    height:30, 
+    speed:12 
+  });
+  ammo--; 
+  updateHUD();
+  
+  // Play shot sound
+  if(!muted){
+    shootSound.currentTime = 0;
+    shootSound.play().catch(() => {});
+  }
+  
+  // Particle effects
+  createParticles(player.x + player.width/2, player.y, '#ffff00', 5);
+}
+
+// Create particle effects
+function createParticles(x, y, color, count) {
+  for(let i = 0; i < count; i++) {
+    particles.push({
+      x: x + (Math.random() - 0.5) * 20,
+      y: y + (Math.random() - 0.5) * 20,
+      vx: (Math.random() - 0.5) * 4,
+      vy: (Math.random() - 0.5) * 4,
+      color: color,
+      life: 1.0,
+      decay: 0.02
+    });
+  }
+}
+
+// Enemy
+function spawnEnemy(currentTime){
+  if(!gameRunning || currentTime - lastEnemySpawn < enemySpawnRate) return;
+  
+  const x = Math.random()*(canvas.width-60);
+  const enemyTypes = [
+    { width:50, height:30, speed:2 + level*0.3, health:1, points:10, color:'#ff4444' },
+    { width:40, height:40, speed:3 + level*0.4, health:1, points:15, color:'#ff8844' },
+  ];
+  
+  // Stronger enemies at higher levels
+  if(level >= 3) {
+    enemyTypes.push({ width:70, height:50, speed:1.5 + level*0.2, health:3, points:20, color:'#8844ff' });
+  }
+  
+  const type = enemyTypes[Math.floor(Math.random() * enemyTypes.length)];
+  enemies.push({ 
+    x, 
+    y:-type.height, 
+    width:60, 
+    height:60, 
+    speed:type.speed, 
+    health:type.health,
+    maxHealth:type.health,
+    points:type.points,
+    color:type.color
+  });
+  
+  lastEnemySpawn = currentTime;
+}
+
+// Keyboard and touch controls
+document.addEventListener("keydown", e=>{
+  keys[e.code]=true;
+  if(e.code==="Space" && !firingInterval) {
+    e.preventDefault();
+    firingInterval=setInterval(shoot,150);
+    shoot(); // instant shot
+  }
+});
+document.addEventListener("keyup", e=>{
+  keys[e.code]=false;
+  if(firingInterval && e.code==="Space"){ 
+    clearInterval(firingInterval); 
+    firingInterval=null; 
+  }
+});
+
+// Touch controls
+canvas.addEventListener("touchstart", e=>{
+  e.preventDefault();
+  touchX = e.touches[0].clientX;
+  if(!firingInterval) {
+    firingInterval=setInterval(shoot,150);
+    shoot();
+  }
+});
+canvas.addEventListener("touchmove", e=>{
+  e.preventDefault();
+  touchX = e.touches[0].clientX;
+});
+canvas.addEventListener("touchend", e=>{
+  e.preventDefault();
+  if(firingInterval) {
+    clearInterval(firingInterval);
+    firingInterval=null;
+  }
+  touchX=null;
+});
+
+// Collision check
+function checkCollision(rect1, rect2) {
+  return rect1.x < rect2.x + rect2.width &&
+         rect1.x + rect1.width > rect2.x &&
+         rect1.y < rect2.y + rect2.height &&
+         rect1.y + rect1.height > rect2.y;
+}
+
+// Update game
+function update(currentTime, deltaTime){
+  if(!gameRunning || levelPaused) return;
+
+  // Player move
+  if(keys["ArrowLeft"] && player.x > 0) player.x -= player.speed;
+  if(keys["ArrowRight"] && player.x < canvas.width - player.width) player.x += player.speed;
+  if(touchX !== null){
+    const targetX = touchX - player.width/2;
+    player.x = Math.max(0, Math.min(canvas.width - player.width, targetX));
+  }
+
+  // Spawn enemies
+  spawnEnemy(currentTime);
+
+  // Update bullets
+  bullets.forEach((bullet, i) => {
+    bullet.y -= bullet.speed;
+    if(bullet.y < -bullet.height) {
+      bullets.splice(i, 1);
+    }
+  });
+
+  // Update enemies
+  enemies.forEach((enemy, enemyIndex) => {
+    enemy.y += enemy.speed;
+    
+    // Remove offscreen enemies
+    if(enemy.y > canvas.height) {
+      enemies.splice(enemyIndex, 1);
+      return;
+    }
+    
+    // Collision with player
+    if(checkCollision(player, enemy)) {
+      player.health -= 20;
+      enemies.splice(enemyIndex, 1);
+      createParticles(enemy.x + enemy.width/2, enemy.y + enemy.height/2, '#ff0000', 8);
+      updateHUD();
+      
+      if(player.health <= 0) {
+        // Play lose sound
+        if(!muted){
+          loseSound.currentTime = 0;
+          loseSound.play().catch(() => {});
+        }
+        
+        gameRunning = false;
+        document.getElementById("finalScore").innerText = score;
+        document.getElementById("gameOverScreen").style.display = "flex";
+        return;
+      }
+    }
+    
+    // Bullet collision with enemies
+    bullets.forEach((bullet, bulletIndex) => {
+      if(checkCollision(bullet, enemy)) {
+        bullets.splice(bulletIndex, 1);
+        enemy.health--;
+        
+        createParticles(enemy.x + enemy.width/2, enemy.y + enemy.height/2, enemy.color, 6);
+        
+        if(enemy.health <= 0) {
+          enemies.splice(enemyIndex, 1);
+          score += enemy.points;
+          updateHUD();
+        }
+      }
+    });
+  });
+
+  // Update particles
+  particles.forEach((particle, i) => {
+    particle.x += particle.vx;
+    particle.y += particle.vy;
+    particle.life -= particle.decay;
+    if(particle.life <= 0) {
+      particles.splice(i, 1);
+    }
+  });
+
+  // Level up
+  if(score >= level * 100) {
+    level++;
+    ammo = maxAmmo;
+    // Remove health restore for more challenge
+    enemySpawnRate = Math.max(300, enemySpawnRate - 150);
+    updateHUD();
+    showLevelScreen();
+  }
+}
+
+// Draw player spaceship
+function drawPlayer() {
+  if (imagesLoaded >= totalImages) {
+    ctx.drawImage(playerImg, player.x, player.y, player.width, player.height);
+  } else {
+    // Fallback drawing
+    ctx.fillStyle = '#00ff88';
+    ctx.fillRect(player.x + 20, player.y, 20, 40);
+    ctx.fillStyle = '#0088ff';
+    ctx.fillRect(player.x + 10, player.y + 10, 40, 20);
+  }
+}
+
+// Draw enemy
+function drawEnemy(enemy) {
+  if (imagesLoaded >= totalImages) {
+    ctx.drawImage(enemyImg, enemy.x, enemy.y, enemy.width, enemy.height);
+  } else {
+    // Fallback
+    ctx.fillStyle = enemy.color;
+    ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(enemy.x + 5, enemy.y + 5, enemy.width - 10, 5);
+  }
+  
+  // Health bar for strong enemies
+  if(enemy.maxHealth > 1) {
+    const healthWidth = (enemy.health / enemy.maxHealth) * enemy.width;
+    ctx.fillStyle = '#ff0000';
+    ctx.fillRect(enemy.x, enemy.y - 8, enemy.width, 4);
+    ctx.fillStyle = '#00ff00';
+    ctx.fillRect(enemy.x, enemy.y - 8, healthWidth, 4);
+  }
+}
+
+// Draw bullet
+function drawBullet(bullet) {
+  if (imagesLoaded >= totalImages) {
+    ctx.drawImage(bulletImg, bullet.x, bullet.y, bullet.width, bullet.height);
+  } else {
+    // Fallback
+    ctx.fillStyle = '#ffff00';
+    ctx.fillRect(bullet.x, bullet.y, bullet.width, bullet.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(bullet.x + 1, bullet.y, bullet.width - 2, bullet.height);
+  }
+}
+
+// Draw particles
+function drawParticles() {
+  particles.forEach(particle => {
+    ctx.globalAlpha = particle.life;
+    ctx.fillStyle = particle.color;
+    ctx.fillRect(particle.x - 2, particle.y - 2, 4, 4);
+  });
+  ctx.globalAlpha = 1;
+}
+
+// Draw animated background
+function drawBackground(currentTime) {
+  if (imagesLoaded >= totalImages) {
+    // Draw background image
+    ctx.drawImage(backgroundImg, 0, 0, canvas.width, canvas.height);
+  } else {
+    // Gradient fallback
+    const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    gradient.addColorStop(0, '#0a0a2e');
+    gradient.addColorStop(0.5, '#16213e');
+    gradient.addColorStop(1, '#0f3460');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  
+  // Add moving stars
+  const stars = Math.floor(currentTime / 100) % canvas.height;
+  for(let i = 0; i < 50; i++) {
+    const x = (i * 137) % canvas.width;
+    const y = (stars + i * 50) % canvas.height;
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.3 + Math.sin(currentTime/1000 + i) * 0.3})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+}
+
+// Main draw
+function draw(currentTime) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  
+  drawBackground(currentTime);
+  drawPlayer();
+  bullets.forEach(drawBullet);
+  enemies.forEach(drawEnemy);
+  drawParticles();
+  
+  // Reload indicator
+  if(reloading) {
+    ctx.fillStyle = 'rgba(255, 255, 0, 0.7)';
+    ctx.font = '20px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('Reloading...', canvas.width/2, canvas.height/2);
+  }
+}
+
+// Main game loop
+function gameLoop(currentTime) {
+  const deltaTime = currentTime - lastTime;
+  lastTime = currentTime;
+  
+  update(currentTime, deltaTime);
+  draw(currentTime);
+  requestAnimationFrame(gameLoop);
+}
+
+// Load game
+resizeCanvas();
+
+// Load images
+function onImageLoad() {
+  imagesLoaded++;
+  if (imagesLoaded === totalImages) {
+    console.log("All images loaded!");
+  }
+}
+
+playerImg.onload = onImageLoad;
+enemyImg.onload = onImageLoad;
+bulletImg.onload = onImageLoad;
+backgroundImg.onload = onImageLoad;
+
+// On image load fail, use fallback drawing
+playerImg.onerror = () => {
+  console.warn("Player image failed to load, fallback drawing will be used");
+  onImageLoad();
+};
+enemyImg.onerror = () => {
+  console.warn("Enemy image failed to load, fallback drawing will be used");
+  onImageLoad();
+};
+bulletImg.onerror = () => {
+  console.warn("Bullet image failed to load, fallback drawing will be used");
+  onImageLoad();
+};
+backgroundImg.onerror = () => {
+  console.warn("Background image failed to load, fallback drawing will be used");
+  onImageLoad();
+};
+
+// Set default mute state
+setMute(false);
+</script>
+</body>
+</html>
